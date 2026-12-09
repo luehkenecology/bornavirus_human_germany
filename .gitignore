@@ -1,0 +1,6 @@
+# Ignore everything
+*
+
+# But keep the R scripts and this file
+!*.R
+!.gitignore
