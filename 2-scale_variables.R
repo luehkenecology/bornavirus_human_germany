@@ -213,13 +213,47 @@ worker_count <- max(
   min(4L, available_cores - 1L, length(model_jobs))
 )
 
+initialize_maxent_worker <- function(library_paths, java_parameters) {
+  tryCatch(
+    {
+      .libPaths(library_paths)
+      if (!is.null(java_parameters)) {
+        options(java.parameters = java_parameters)
+      }
+      suppressPackageStartupMessages(library(dismo))
+      details <- capture.output(available <- dismo::maxent(silent = FALSE))
+      if (!isTRUE(available)) {
+        stop(paste(c("MaxEnt is unavailable.", details), collapse = " "))
+      }
+      TRUE
+    },
+    error = function(error) {
+      stop(
+        "MaxEnt initialization failed on process ", Sys.getpid(), ": ",
+        conditionMessage(error),
+        call. = FALSE
+      )
+    }
+  )
+}
+
+library_paths <- .libPaths()
+java_parameters <- getOption("java.parameters")
+
 if (worker_count == 1L) {
+  initialize_maxent_worker(library_paths, java_parameters)
   set.seed(104729)
   model_auc_values <- lapply(model_jobs, evaluate_predictor)
 } else {
   workers <- parallel::makeCluster(worker_count)
   tryCatch(
     {
+      parallel::clusterCall(
+        workers,
+        initialize_maxent_worker,
+        library_paths,
+        java_parameters
+      )
       parallel::clusterSetRNGStream(workers, iseed = 104729)
       model_auc_values <- parallel::parLapplyLB(
         workers,
