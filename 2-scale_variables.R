@@ -61,9 +61,6 @@ for(predictor_index in 1:length(predictor_names)) {#by pred
   predictor_rasters[[predictor_index]] <- rast(focal_scale_rasters)
 }
 
-
-
-
 environmental_rasters <- rast(predictor_rasters)
 predictor_crs <- terra::crs(environmental_rasters)
 germany_boundary_projected <- terra::project(germany_boundary, predictor_crs)
@@ -139,65 +136,116 @@ if (!all(predictor_layer_names %in% names(presence_environment_data)) ||
   stop("Extracted environmental data do not match the raster layers; rerun environmental extraction.")
 }
 
-total_predictor_runs <- length(absence_environment_data) * length(predictor_layer_names)
-progress_bar <- utils::txtProgressBar(min = 0, max = total_predictor_runs, style = 3)
-predictor_run <- 0L
-
-#pseudoabsence_index<-1
-#predictor_index<-1
-for(pseudoabsence_index in 1:5){
-  #pseudoabsence_index<-1
-  predictor_auc_values <- vector()
-  if (nrow(presence_environment_data) < 5 ||
-      nrow(absence_environment_data[[pseudoabsence_index]]) < 5) {
-    stop("At least five presence and five pseudo-absence records with complete environmental data are required for five-fold cross-validation.")
-  }
-  
-  for(predictor_index in seq_along(predictor_layer_names)){
-   #predictor_index<-1
-    predictor_layer <- predictor_layer_names[predictor_index]
-    presence_values <- presence_environment_data[[predictor_layer]]
-    absence_values <- absence_environment_data[[pseudoabsence_index]][[predictor_layer]]
-    presence_absence_data <- data.frame(
-      var = as.numeric(c(presence_values, absence_values)),
-      pr_ab = c(rep(1, length(presence_values)), rep(0, length(absence_values)))
+evaluate_predictor <- function(job) {
+  presence_absence_data <- data.frame(
+    var = as.numeric(c(job$presence_values, job$absence_values)),
+    pr_ab = c(
+      rep(1, length(job$presence_values)),
+      rep(0, length(job$absence_values))
     )
-    
-    replicate_auc_values <- vector()
-    
-    for(replicate_index in 1:10){
-      #replicate_index<-1
-      #replicate_index<-1
-      fold_assignments <- kfold(presence_absence_data, k=5, by=presence_absence_data$pr_ab)
-      #prestest <-  c(rep(1, nrow(species_data)), rep(0, 5000))[fold_assignments == replicate_index]
-      #prestrain <-  c(rep(1, nrow(species_data)), rep(0, 5000))[fold_assignments != replicate_index]
-      
-      fold_auc_values <- vector()
-      for(fold_index in 1:5){
-        #fold_index<-1
-        test_data <- presence_absence_data[fold_assignments == fold_index, ]
-        training_data <- presence_absence_data[fold_assignments != fold_index, ]
-        
-        maxent_model <- maxent(x = data.frame(var = training_data[,1]), 
-                               p = training_data[,2])
-        predicted_values <- predict(maxent_model, data.frame(var = test_data[,1]))
-        
-        evaluation_result <- evaluate(p=predicted_values[test_data$pr_ab==1], a=predicted_values[test_data$pr_ab==0])
-        
-        fold_auc_values[fold_index] <- evaluation_result@auc
-        
-      }
-      
-      replicate_auc_values[replicate_index] <- mean(fold_auc_values)
+  )
+  replicate_auc_values <- numeric(10)
+
+  for (replicate_index in seq_along(replicate_auc_values)) {
+    fold_assignments <- dismo::kfold(
+      presence_absence_data,
+      k = 5,
+      by = presence_absence_data$pr_ab
+    )
+    fold_auc_values <- numeric(5)
+
+    for (fold_index in seq_along(fold_auc_values)) {
+      test_data <- presence_absence_data[fold_assignments == fold_index, ]
+      training_data <- presence_absence_data[fold_assignments != fold_index, ]
+
+      maxent_model <- dismo::maxent(
+        x = data.frame(var = training_data[, 1]),
+        p = training_data[, 2]
+      )
+      predicted_values <- predict(
+        maxent_model,
+        data.frame(var = test_data[, 1])
+      )
+      evaluation_result <- dismo::evaluate(
+        p = predicted_values[test_data$pr_ab == 1],
+        a = predicted_values[test_data$pr_ab == 0]
+      )
+
+      fold_auc_values[[fold_index]] <- evaluation_result@auc
     }
-    predictor_auc_values[[predictor_index]] <- mean(unlist(replicate_auc_values), na.rm = T)
-    predictor_run <- predictor_run + 1L
-    utils::setTxtProgressBar(progress_bar, predictor_run)
+
+    replicate_auc_values[[replicate_index]] <- mean(fold_auc_values)
   }
-  auc_results_by_pseudoabsence[[pseudoabsence_index]] <- predictor_auc_values
+
+  mean(replicate_auc_values, na.rm = TRUE)
 }
 
-close(progress_bar)
+model_jobs <- unlist(
+  lapply(seq_along(absence_environment_data), function(pseudoabsence_index) {
+    if (nrow(presence_environment_data) < 5 ||
+        nrow(absence_environment_data[[pseudoabsence_index]]) < 5) {
+      stop(
+        "At least five presence and five pseudo-absence records with complete ",
+        "environmental data are required for five-fold cross-validation."
+      )
+    }
+
+    lapply(predictor_layer_names, function(predictor_layer) {
+      list(
+        pseudoabsence_index = pseudoabsence_index,
+        predictor_index = match(predictor_layer, predictor_layer_names),
+        presence_values = presence_environment_data[[predictor_layer]],
+        absence_values = absence_environment_data[[
+          pseudoabsence_index
+        ]][[predictor_layer]]
+      )
+    })
+  }),
+  recursive = FALSE
+)
+
+available_cores <- parallel::detectCores(logical = FALSE)
+if (is.na(available_cores)) {
+  available_cores <- 1L
+}
+worker_count <- max(
+  1L,
+  min(4L, available_cores - 1L, length(model_jobs))
+)
+
+if (worker_count == 1L) {
+  set.seed(104729)
+  model_auc_values <- lapply(model_jobs, evaluate_predictor)
+} else {
+  workers <- parallel::makeCluster(worker_count)
+  tryCatch(
+    {
+      parallel::clusterSetRNGStream(workers, iseed = 104729)
+      model_auc_values <- parallel::parLapplyLB(
+        workers,
+        model_jobs,
+        evaluate_predictor
+      )
+    },
+    finally = parallel::stopCluster(workers)
+  )
+}
+
+for (pseudoabsence_index in seq_along(absence_environment_data)) {
+  job_positions <- vapply(
+    model_jobs,
+    function(job) job$pseudoabsence_index == pseudoabsence_index,
+    logical(1)
+  )
+  auc_results_by_pseudoabsence[[pseudoabsence_index]] <- unlist(
+    model_auc_values[job_positions],
+    use.names = FALSE
+  )[order(vapply(
+    model_jobs[job_positions],
+    function(job) job$predictor_index,
+    integer(1)
+  ))]
+}
 
 auc_results_matrix <- do.call(cbind, auc_results_by_pseudoabsence)
 
