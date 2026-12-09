@@ -68,21 +68,6 @@ environmental_rasters <- rast(predictor_rasters)
 predictor_crs <- terra::crs(environmental_rasters)
 germany_boundary_projected <- terra::project(germany_boundary, predictor_crs)
 
-
-# humans at all?
-
-#population_tile_1 <- rast("data/GHS_POP_E2030_GLOBE_R2023A_54009_100_V1_0_R3_C19.tif")
-#population_tile_2 <- rast("data/GHS_POP_E2030_GLOBE_R2023A_54009_100_V1_0_R4_C19.tif")
-#population_tile_3 <- rast("data/GHS_POP_E2030_GLOBE_R2023A_54009_100_V1_0_R3_C20.tif")
-#population_tile_4 <- rast("data/GHS_POP_E2030_GLOBE_R2023A_54009_100_V1_0_R4_C20.tif")
-#population_raster <- merge(population_tile_1, population_tile_2, population_tile_3, population_tile_4)
-#population_raster <- project(population_raster,
-#                             crs("epsg:4326"),
-#                             method = "near")
-#population_raster <- terra::crop(population_raster, germany_boundary)
-#population_raster <- terra::mask(population_raster, germany_boundary)
-#populated_area_mask <- population_raster > 0
-
 presence_points <- species_data %>%
   st_as_sf(coords = c("x", "y"), crs = 4326)
 
@@ -91,14 +76,6 @@ species_data_projected <- species_data
 projected_coordinates <- sf::st_coordinates(presence_points_projected)
 species_data_projected$x <- projected_coordinates[, 1]
 species_data_projected$y <- projected_coordinates[, 2]
-
-#occurrence_hull <- concaveman(presence_points_projected)
-##plot(occurrence_hull, add = T)
-#occurrence_buffer <- st_buffer(occurrence_hull, occurrence_buffer_distance)
-
-#plot_buffer <- st_buffer(occurrence_hull, 30000)
-#plot_buffer_vector <- vect(plot_buffer)
-#plot(plot_buffer_vector, col = "blue", add = T)
 
 # Exclude raster cell centres within 1,000 m of any presence point.
 if (terra::is.lonlat(environmental_rasters) ||
@@ -115,7 +92,6 @@ pseudoabsence_raster <- terra::ifel(
   NA
 )
 
-plot(pseudoabsence_raster)
 pseudoabsence_samples <- list()
 
 # pseudoabsences
@@ -129,19 +105,6 @@ for(pseudoabsence_index in 1:5){
     rlayer = pseudoabsence_raster
   )
 }
-
-
-#plot(germany_boundary)
-#pp <- vect(pseudoabsence_samples[[1]], geom = c("x", "y"),
-#     crs= "epsg:4326")
-#plot(pp, add = T)
-#ss <- terra::extract(populated_area_mask, pp)
-
-# test
-#sdfdf <- vect(pseudoabsence_samples[[1]], geom= c("x", "y"))
-#?extract
-#terra::extract(populated_area_mask, sdfdf)
-
 
 presence_environment_data <- presence_env <-
   sdm_extract(

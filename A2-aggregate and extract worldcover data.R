@@ -73,7 +73,7 @@ class_lookup <- tibble::tribble(
 dir.create("output/enviro_buffer", recursive = TRUE, showWarnings = FALSE)
 
 # Skip shrubland, snow and ice, mangroves, and moss and lichen.
-excluded_class_codes <- c(20L,70L, 95L, 100L)
+excluded_class_codes <- c(20L, 70L, 95L, 100L)
 class_indices <- which(!(class_lookup$class_code %in% excluded_class_codes))
 
 # Materialize the shared inputs once so each worker can open independent handles.

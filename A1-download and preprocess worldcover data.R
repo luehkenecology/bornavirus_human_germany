@@ -48,7 +48,3 @@ terra::writeRaster(
 
 # Display the masked raster.
 plot(worldcover_DEU)
-
-# Remove objects created by this script and reclaim their memory.
-rm(germany_boundary, germany_sf, worldcover_files, worldcover, worldcover_DEU)
-gc()

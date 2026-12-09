@@ -4,3 +4,4 @@
 # But keep the R scripts and this file
 !*.R
 !.gitignore
+.Rproj.user
