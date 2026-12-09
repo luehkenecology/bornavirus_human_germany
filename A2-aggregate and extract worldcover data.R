@@ -76,7 +76,34 @@ dir.create("output/enviro_buffer", recursive = TRUE, showWarnings = FALSE)
 excluded_class_codes <- c(20L,70L, 95L, 100L)
 class_indices <- which(!(class_lookup$class_code %in% excluded_class_codes))
 
-for (class_index in class_indices) {
+# Materialize the shared inputs once so each worker can open independent handles.
+base_raster_file <- tempfile(pattern = "worldcover-base-", fileext = ".tif")
+boundary_file <- tempfile(pattern = "germany-boundary-", fileext = ".gpkg")
+terra::writeRaster(
+  germany_base_raster_aggregated,
+  base_raster_file,
+  overwrite = TRUE
+)
+terra::writeVector(
+  germany_boundary_projected,
+  boundary_file,
+  overwrite = TRUE
+)
+
+process_worldcover_class <- function(
+  class_index,
+  class_lookup,
+  focal_distances,
+  worldcover_file,
+  base_raster_file,
+  boundary_file,
+  output_folder
+) {
+  terra::terraOptions(parallel = FALSE, threads = 1)
+
+  worldcover_raster <- terra::rast(worldcover_file)
+  base_raster <- terra::rast(base_raster_file)
+  germany_boundary <- terra::vect(boundary_file)
   class_code <- class_lookup$class_code[[class_index]]
   class_name <- class_lookup$class_name[[class_index]]
   output_name <- gsub(
@@ -86,7 +113,7 @@ for (class_index in class_indices) {
   )
   output_name <- gsub("^_|_$", "", output_name)
 
-  class_binary <- worldcover_DEU == class_code
+  class_binary <- worldcover_raster == class_code
 
   for (distance_index in seq_along(focal_distances)) {
     distance <- focal_distances[[distance_index]]
@@ -102,26 +129,75 @@ for (class_index in class_indices) {
 
     aggregated_raster <- terra::project(
       aggregated_raster,
-      germany_base_raster_aggregated,
+      base_raster,
       method = "average"
     )
     aggregated_raster <- terra::mask(
       aggregated_raster,
-      germany_boundary_projected
+      germany_boundary
     )
 
     terra::writeRaster(
       aggregated_raster,
       file.path(
-        "output/enviro_buffer",
+        output_folder,
         paste0(output_name, "_", distance, ".grd")
       ),
       overwrite = TRUE
     )
   }
 
-  print(class_name)
+  class_name
 }
+
+available_cores <- parallel::detectCores(logical = FALSE)
+if (is.na(available_cores)) {
+  available_cores <- 1L
+}
+worker_count <- max(
+  1L,
+  min(4L, available_cores - 1L, length(class_indices))
+)
+
+if (worker_count == 1L) {
+  processed_classes <- lapply(
+    class_indices,
+    process_worldcover_class,
+    class_lookup = class_lookup,
+    focal_distances = focal_distances,
+    worldcover_file = "data/worldcover_DEU.tif",
+    base_raster_file = base_raster_file,
+    boundary_file = boundary_file,
+    output_folder = "output/enviro_buffer"
+  )
+} else {
+  workers <- parallel::makeCluster(worker_count)
+  processed_classes <- tryCatch(
+    parallel::parLapplyLB(
+      workers,
+      class_indices,
+      process_worldcover_class,
+      class_lookup = class_lookup,
+      focal_distances = focal_distances,
+      worldcover_file = "data/worldcover_DEU.tif",
+      base_raster_file = base_raster_file,
+      boundary_file = boundary_file,
+      output_folder = "output/enviro_buffer"
+    ),
+    finally = parallel::stopCluster(workers)
+  )
+}
+message("Processed: ", paste(unlist(processed_classes), collapse = ", "))
+
+unlink(c(base_raster_file, paste0(base_raster_file, ".aux.xml")))
+unlink(c(boundary_file, paste0(boundary_file, ".aux.xml")))
+unlink(
+  list.files(
+    dirname(base_raster_file),
+    pattern = paste0("^", basename(base_raster_file)),
+    full.names = TRUE
+  )
+)
 
 # floodplain
 floodplain_raster <- rast("data/EU.tif")
